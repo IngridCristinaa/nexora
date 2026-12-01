@@ -37,7 +37,7 @@ Três motores, escolhidos em **Inteligência artificial › Motor do assistente*
 
 Em todos os modos o assistente só lê dados: usa as ferramentas `get_financial_summary`, `generate_dre`, `compare_periods`, `analyze_expenses`, `forecast_cashflow`, `simulate_budget`, `list_pending_documents` e `generate_management_report`.
 
-> Em produção, a chave da API deve ficar em um servidor (por exemplo, uma função no Supabase ou Netlify), e não no navegador.
+
 
 ## Limitações do protótipo
 
