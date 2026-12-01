@@ -195,6 +195,23 @@ td select { min-width: 170px; }
 .prog { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
 .prog > i { display: block; height: 100%; background: var(--primary); border-radius: 999px; }
 
+.hgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.hcard { display: grid; gap: 10px; align-content: start; border: 1px solid var(--line); border-top: 3px solid var(--line); border-radius: 12px; padding: 14px; color: inherit; text-decoration: none; background: var(--surface); min-width: 0; transition: box-shadow 0.15s, border-color 0.15s; }
+.hcard:hover { border-color: var(--secondary); box-shadow: var(--shadow); }
+.hcard.success { border-top-color: var(--success); } .hcard.warning { border-top-color: var(--warning); } .hcard.danger { border-top-color: var(--danger); }
+.hcard .row b { font-size: 14px; }
+.hcard dl { display: grid; grid-template-columns: minmax(120px, 1fr) auto; gap: 7px 12px; margin: 0; font-size: 12.5px; align-items: baseline; }
+.hcard dt { color: var(--ink-2); }
+.hcard dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hcard dd small { display: block; font-weight: 400; font-size: 11.5px; color: var(--ink-2); }
+.hcard dd .muted { font-weight: 400; font-size: 11.5px; }
+.hcard .more { font-size: 12.5px; color: var(--primary); font-weight: 600; }
+.hbar-st { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; margin: 4px 0 14px; background: var(--surface-2); }
+.hbar-st i { display: block; height: 100%; }
+details.crit summary { cursor: pointer; font-size: 12.5px; color: var(--primary); font-weight: 600; margin-top: 12px; }
+details.crit ul { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-2); display: grid; gap: 3px; }
+@media (max-width: 1560px) { .hgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .hgrid { grid-template-columns: minmax(0, 1fr); } }
 .box { border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; background: var(--surface); }
 .box.best { border-color: var(--success); box-shadow: inset 0 0 0 1px var(--success); }
 .box h3 { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
@@ -819,7 +836,7 @@ function leaveSample() { if (S.sample) { S = blank(); log('Início', 'Dados de e
 function vVisao() {
   const ms = months();
   let h = `<div class="head"><div><h1>Visão geral</h1><p>Situação financeira da empresa e indicadores com fórmula e fonte documentadas.</p></div></div>` + tabs('visao', [['resumo', 'Resumo'], ['indicadores', 'Indicadores']]);
-  if (!ms.length) return h + `<div class="card">${empty('Nenhum lançamento aprovado ainda', 'Importe extratos e notas em Documentos ou lance manualmente em Contabilidade.', '<a class="btn primary" href="#documentos">Importar documentos</a>')}</div>`;
+  if (!ms.length) return h + `<div class="card">${empty('Nenhum lançamento aprovado ainda', 'Importe extratos e notas em Documentos ou lance manualmente em Contabilidade.', '<div class="row" style="justify-content:center"><a class="btn primary" href="#documentos">Importar documentos</a><a class="btn" href="#config" data-act="goCfg">Preencher cadastro</a><button data-act="loadSample">Ver empresa de exemplo</button></div>')}</div>`;
   h += filterBar();
   const sel = periodMonths(), f = { un: F.un };
   if (TAB.visao === 'indicadores') return h + vIndicadores(sel);
@@ -832,6 +849,7 @@ function vVisao() {
     ['Saldo em caixa hoje', negS(saldo, short(saldo)), `A receber ${short(sumV(openTit('receber')))} · a pagar ${short(sumV(openTit('pagar')))}`],
     ['EBITDA', short(tot.ebitda), `Margem ${pct(tot.ebitda / tot.rl)}`],
   ]);
+  h += saude(sel);
   const A = [];
   A.push(last.d.ll < 0 ? ['danger', '✕', 'Prejuízo', `${mLabel(last.m)} fechou com prejuízo de ${money(-last.d.ll)}.`] : ['success', '✓', 'Lucro', `${mLabel(last.m)} fechou com lucro de ${money(last.d.ll)}.`]);
   const avgOut = per.slice(-3).reduce((a, p) => a + p.c.opOut, 0) / Math.min(3, per.length), folego = saldo / avgOut;
@@ -854,6 +872,67 @@ function vVisao() {
     <div class="card"><h2>Metas · ${mLabel(last.m)}</h2><div class="stack">${metasRows(last.m)}</div></div></div>
     <div class="card"><h2>Resultado mês a mês</h2>${simpleTable(['', ...per.slice(-6).map(p => ({ t: mLabel(p.m), n: 1 }))], [['Receita bruta', 'rb'], ['Lucro bruto', 'lb'], ['EBITDA', 'ebitda'], ['Resultado líquido', 'll']].map(([l, k]) => `<tr class="${k === 'll' ? 'grand' : ''}"><td>${l}</td>${per.slice(-6).map(p => `<td class="n num ${p.d[k] < 0 ? 'neg' : ''}">${acct(p.d[k])}</td>`).join('')}</tr>`))}</div>`;
   return h;
+}
+// Prévia da saúde financeira de cada área (critérios documentados no próprio card)
+function saude(sel) {
+  const ms = months(), lastM = sel[sel.length - 1], prevM = addMonth(lastM, -1), f = { un: F.un };
+  const d = dre(sums({ ...f, m: lastM })), dp = dre(sums({ ...f, m: prevM })), dC = dre(sums({ m: lastM }));
+  const ST = { success: ['success', '✓', 'Saudável'], warning: ['warning', '!', 'Atenção'], danger: ['danger', '✕', 'Crítico'], neutral: ['neutral', '•', 'Sem dados'] };
+  const mut = t => `<small>${t}</small>`, cards = [];
+  // Financeiro
+  const rec = openTit('receber'), pag = openTit('pagar'), recV = rec.filter(t => t.venc < TODAY), pagV = pag.filter(t => t.venc < TODAY), inad = sumV(rec) ? sumV(recV) / sumV(rec) : 0;
+  cards.push({ v: 'financeiro', n: 'Financeiro', st: !rec.length && !pag.length ? 'neutral' : pagV.length || inad > 0.15 ? 'danger' : recV.length ? 'warning' : 'success',
+    items: [['A receber em aberto', short(sumV(rec))], ['A pagar em aberto', short(sumV(pag))], ['Contas a pagar vencidas', pagV.length ? `<span class="neg">${pagV.length} · ${short(sumV(pagV))}</span>` : 'Nenhuma'], ['Inadimplência', recV.length ? `<span class="neg">${pct(inad)}</span>${mut(recV.length + ' título(s)')}` : '0%']],
+    crit: 'Crítico com conta a pagar vencida ou inadimplência acima de 15%; atenção com qualquer recebível vencido.' });
+  // DRE
+  const ml = d.rl ? d.ll / d.rl : null, dv = dp.rb ? d.rb / dp.rb - 1 : null;
+  cards.push({ v: 'dre', n: `DRE · ${mLabel(lastM)}`, st: !d.rb ? 'neutral' : d.ll < 0 ? 'danger' : S.metas.margem && ml * 100 < S.metas.margem ? 'warning' : 'success',
+    items: [['Receita bruta', short(d.rb) + (dv != null ? mut(`${dv >= 0 ? '▲' : '▼'} ${pct(Math.abs(dv))}`) : '')], ['Lucro bruto', short(d.lb) + mut(pct(d.lb / d.rl))], ['Resultado líquido', negS(d.ll, short(d.ll))], ['Margem líquida', pct(ml) + (S.metas.margem ? mut('meta ' + pct(S.metas.margem / 100, 0)) : '')]],
+    crit: 'Crítico com prejuízo no mês; atenção com margem líquida abaixo da meta.' });
+  // Fluxo de caixa
+  const saldo = saldoAtual(), per3 = ms.slice(-3), avgOut = per3.reduce((a, m) => a + caixa(sums({ m })).opOut, 0) / (per3.length || 1), folego = avgOut ? saldo / avgOut : null, pv = previsto(3), P = projetar(S.sim);
+  cards.push({ v: 'caixa', n: 'Fluxo de caixa', st: saldo < 0 || pv[2].saldo < 0 || (P && P.minRow.saldo < 0) ? 'danger' : (folego != null && folego < 2) || saldo < (S.metas.caixaMin || 0) || (P && P.capGiro > 0) ? 'warning' : 'success',
+    items: [['Saldo hoje', negS(saldo, short(saldo))], ['Fôlego', folego == null ? '–' : `${folego.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mês(es)`], [`Previsto em ${mLabel(pv[2].mk)}`, negS(pv[2].saldo, short(pv[2].saldo))], ['Menor saldo projetado', P ? negS(P.minRow.saldo, short(P.minRow.saldo)) + mut(mLabel(P.minRow.m)) : '–']],
+    crit: 'Crítico se o saldo atual, previsto ou projetado ficar negativo; atenção com fôlego abaixo de 2 meses ou caixa abaixo do mínimo da meta.' });
+  // Planejamento
+  const real = sums({ m: lastM })._a; let os = 0, rs = 0;
+  for (const c of S.plano) { if (!GRUPOS[c.grupo].dre || GRUPOS[c.grupo].nat !== 's') continue; const o = orcadoMes(c.id, lastM); if (o) { os += o; rs += real[c.id] || 0; } }
+  const exec = os ? rs / os : null, M = S.metas, mt = [];
+  if (M.fat) mt.push(dC.rb >= M.fat); if (M.margem) mt.push(dC.rl && dC.ll / dC.rl * 100 >= M.margem); if (M.caixaMin) mt.push(saldo >= M.caixaMin);
+  const ok = mt.filter(Boolean).length;
+  cards.push({ v: 'planejamento', n: 'Planejamento', st: !os && !mt.length ? 'neutral' : (mt.length && ok < mt.length / 2) || (exec && exec > 1.1) ? 'danger' : (exec && exec > 1.02) || ok < mt.length ? 'warning' : 'success',
+    items: [['Gastos x orçado', exec == null ? 'Sem orçamento' : pct(exec, 0) + mut(`${short(rs)} de ${short(os)}`)], ['Metas atingidas', mt.length ? `${ok} de ${mt.length}` + mut(mLabel(lastM)) : 'Sem metas'], ['Capital de giro necessário', P ? short(P.capGiro) : '–']],
+    crit: 'Crítico com menos da metade das metas ou gastos 10% acima do orçado; atenção com qualquer meta perdida ou gastos 2% acima.' });
+  // Custos e despesas
+  const g = sums({ ...f, m: sel }), c = custos(g), mcp = c.rec ? c.mc / c.rec : null, peMes = mcp > 0 ? (c.fixo / sel.length) / mcp : null, folga = peMes ? (c.rec / sel.length) / peMes - 1 : null;
+  const acc = ACC(), top = Object.entries(g._a).filter(([id]) => acc[id]?.comp && GRUPOS[acc[id].grupo].dre).sort((a, b) => b[1] - a[1])[0];
+  cards.push({ v: 'custos', n: 'Custos e despesas', st: !c.rec ? 'neutral' : peMes == null || folga < 0 ? 'danger' : folga < 0.15 ? 'warning' : 'success',
+    items: [['Margem de contribuição', pct(mcp)], ['Despesas fixas por mês', short(c.fixo / sel.length)], ['Ponto de equilíbrio', peMes ? short(peMes) + mut(folga >= 0 ? 'folga ' + pct(folga, 0) : 'faltam ' + pct(-folga, 0)) : 'Inalcançável'], ['Maior gasto', top ? pct(top[1] / c.rec, 0) + ' da receita' + mut(esc(acc[top[0]].nome.length > 28 ? acc[top[0]].nome.slice(0, 27) + '…' : acc[top[0]].nome)) : '–']],
+    crit: 'Crítico se a receita média ficar abaixo do ponto de equilíbrio; atenção com folga menor que 15%.' });
+  // Contabilidade
+  const pend = S.lanc.filter(l => !isOk(l)).length, nL = sums({ m: sel })._n, semConta = S.lanc.filter(l => !acc[l.cat]).length;
+  cards.push({ v: 'contabilidade', n: 'Contabilidade', st: semConta ? 'danger' : pend ? 'warning' : !nL ? 'neutral' : 'success',
+    items: [['Lançamentos aprovados', String(nL) + mut(perLabel(sel))], ['Aguardando conferência', pend ? `<span class="neg">${pend}</span>` : 'Nenhum'], ['Sem conta válida', semConta ? `<span class="neg">${semConta}</span>` : 'Nenhum'], ['Contas no plano', String(S.plano.length)]],
+    crit: 'Crítico com lançamento sem conta contábil válida; atenção com lançamentos aguardando conferência.' });
+  // Fiscal
+  const mk = TODAY.slice(0, 7), obs = [...obrigacoes(mk), ...obrigacoes(addMonth(mk, 1))].filter(o => o.venc && !S.fiscal[o.key]), late = obs.filter(o => o.venc < TODAY), soon = obs.filter(o => o.venc >= TODAY && dayDiff(o.venc, TODAY) <= 7).sort((a, b) => a.venc.localeCompare(b.venc));
+  const de = dre(sums({ m: lastM }), 'estimado'), carga = de.rb ? (de.impVendas + de.ir) / de.rb : null;
+  cards.push({ v: 'fiscal', n: 'Fiscal', st: late.length ? 'danger' : soon.length ? 'warning' : 'success',
+    items: [['Obrigações em atraso', late.length ? `<span class="neg">${late.length}</span>` : 'Nenhuma'], ['Vencem em 7 dias', soon.length ? `${soon.length}` + mut('próxima ' + fdate(soon[0].venc).slice(0, 5)) : 'Nenhuma'], ['Carga tributária estimada', pct(carga) + mut(mLabel(lastM))], ['Regime', { simples: 'Simples', presumido: 'Presumido', real: 'Real' }[S.empresa.regime]]],
+    crit: 'Crítico com obrigação em atraso; atenção com obrigação vencendo em até 7 dias.' });
+  // Documentos
+  const dconf = S.docs.filter(x => x.status === 'conferencia').length, derr = S.docs.filter(x => x.status === 'erro').length, dok = S.docs.filter(x => x.status === 'aprovado').length, dlast = S.docs.map(x => x.data).sort().pop();
+  cards.push({ v: 'documentos', n: 'Documentos', st: !S.docs.length && !pend ? 'neutral' : derr ? 'danger' : dconf || pend ? 'warning' : 'success',
+    items: [['Aprovados', String(dok)], ['Em conferência', String(dconf)], ['Com erro', derr ? `<span class="neg">${derr}</span>` : 'Nenhum'], ['Último recebido', dlast ? fdate(dlast) : '–']],
+    crit: 'Crítico com documento que falhou no processamento; atenção com documentos ou lançamentos em conferência.' });
+  const cnt = k => cards.filter(x => x.st === k).length, total = cards.length;
+  const col = { success: 'var(--success)', warning: 'var(--warning)', danger: 'var(--danger)', neutral: 'var(--line)' };
+  const resumo = cnt('danger') ? `${cnt('danger')} área(s) em estado crítico pedem ação imediata.` : cnt('warning') ? `Nenhuma área crítica; ${cnt('warning')} pede(m) atenção.` : 'Todas as áreas com dados estão saudáveis.';
+  return `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Saúde financeira por área</h2><span class="spacer"></span>${['success', 'warning', 'danger', 'neutral'].filter(k => cnt(k)).map(k => badge(ST[k][0], ST[k][1], `${cnt(k)} ${ST[k][2].toLowerCase()}`)).join('')}</div>
+    <p style="margin:-4px 0 0"><b>${resumo}</b> <span class="muted small">Unidade: ${F.un === 'all' ? 'consolidado' : esc(unName(F.un))} · mês de referência ${mLabel(lastM)} · custos no período ${perLabel(sel)}.</span></p>
+    <div class="hbar-st" role="img" aria-label="${cnt('success')} saudáveis, ${cnt('warning')} em atenção, ${cnt('danger')} críticas, ${cnt('neutral')} sem dados">${['success', 'warning', 'danger', 'neutral'].map(k => cnt(k) ? `<i style="width:${cnt(k) / total * 100}%;background:${col[k]}"></i>` : '').join('')}</div>
+    <div class="hgrid">${cards.map(x => `<a class="hcard ${x.st}" href="#${x.v}" aria-label="${esc(x.n)}: ${ST[x.st][2]}. Abrir"><div class="row"><b>${x.n}</b><span class="spacer"></span>${badge(...ST[x.st])}</div><dl>${x.items.map(([l, v]) => `<dt>${l}</dt><dd>${v}</dd>`).join('')}</dl><span class="more">Abrir ${x.n.split(' ·')[0]} →</span></a>`).join('')}</div>
+    <details class="crit"><summary>Como cada status é definido</summary><ul>${cards.map(x => `<li><b>${x.n.split(' ·')[0]}:</b> ${x.crit}</li>`).join('')}</ul></details></div>`;
 }
 function vIndicadores(sel) {
   const ind = indicadores(sel), cats = [...new Set(ind.map(i => i.cat))];
@@ -1538,8 +1617,8 @@ const VIEW_FN = { visao: vVisao, financeiro: vFin, dre: vDre, caixa: vCaixa, pla
 const ACT = {
   reload: () => render(),
   tab: b => { TAB[b.dataset.key] = b.dataset.t; render(); },
-  startOwn: () => { S = blank(); log('Início', 'Cadastro de empresa iniciado'); save(); TAB.config = 'empresa'; location.hash = '#config'; render(); toast('Preencha o cadastro e depois importe seus documentos.'); },
-  goConf: () => { TAB.documentos = 'conferir'; }, goMetas: () => { TAB.planejamento = 'metas'; }, goSim: () => { TAB.planejamento = 'simulador'; },
+  startOwn: async () => { if (!await confirmar({ title: 'Cadastrar sua empresa?', body: 'A empresa de exemplo será removida deste navegador para você começar com seus dados. Você pode trazê-la de volta a qualquer momento em Configurações › Dados e backup.', ok: 'Remover exemplo e começar' })) return; S = blank(); log('Início', 'Cadastro de empresa iniciado'); save(); TAB.config = 'empresa'; location.hash = '#config'; render(); toast('Preencha o cadastro e depois importe seus documentos.'); },
+  goConf: () => { TAB.documentos = 'conferir'; }, goCfg: () => { TAB.config = 'empresa'; }, goMetas: () => { TAB.planejamento = 'metas'; }, goSim: () => { TAB.planejamento = 'simulador'; },
   dtSort: b => { const st = DT.st[b.dataset.dt]; if (st.k === b.dataset.k) st.dir *= -1; else { st.k = b.dataset.k; st.dir = 1; } refreshDT(b.dataset.dt); },
   dtPage: b => { DT.st[b.dataset.dt].p += +b.dataset.d; refreshDT(b.dataset.dt); },
   titF: b => { titF = b.dataset.f; render(); },
@@ -1568,7 +1647,7 @@ const ACT = {
   addUn: () => { S.unidades.push({ id: 'u' + Date.now(), nome: `Unidade ${S.unidades.length + 1}`, cnpj: '' }); commit('Unidades', 'Adicionou unidade'); },
   delUn: async b => { const u = S.unidades.find(x => x.id === b.dataset.id); if (!await confirmar({ title: 'Excluir unidade?', body: `${esc(u.nome)} será removida.`, ok: 'Excluir', danger: true })) return; S.unidades = S.unidades.filter(x => x !== u); commit('Unidades', `Excluiu ${u.nome}`); },
   bkSave: async () => { const data = JSON.stringify(S); try { if (!DL) throw { code: 'unavailable' }; await DL.save({ filename: `NEXORA_backup_${TODAY}.json`, data }); toast('Backup salvo.'); } catch (e) { if (e.code === 'declined') return; try { await navigator.clipboard.writeText(data); toast('Download indisponível aqui. Copiei o backup: cole num arquivo .json.'); } catch (_) { toast('Não consegui salvar o backup nesta visualização.'); } } },
-  loadSample: async () => { if (!await confirmar({ title: 'Carregar empresa de exemplo?', body: 'Os dados atuais serão substituídos pela padaria de exemplo. Baixe um backup antes, se precisar.', ok: 'Carregar exemplo', danger: true })) return; S = sample(); save(); location.hash = '#visao'; render(); },
+  loadSample: async () => { if (S.lanc.length && !await confirmar({ title: 'Carregar empresa de exemplo?', body: 'Os dados atuais serão substituídos pela padaria de exemplo. Baixe um backup antes, se precisar.', ok: 'Carregar exemplo', danger: true })) return; S = sample(); save(); location.hash = '#visao'; render(); },
   wipe: async () => { if (!await confirmar({ title: 'Apagar todos os dados?', body: 'Lançamentos, contas, documentos, plano de contas e cadastro serão apagados deste navegador. Não dá para desfazer.', ok: 'Apagar tudo', danger: true })) return; S = blank(); log('Dados', 'Todos os dados apagados'); save(); render(); toast('Dados apagados.'); },
 };
 function aprovarL(l) {
