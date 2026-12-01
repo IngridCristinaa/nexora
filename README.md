@@ -25,8 +25,22 @@
 
 É um único arquivo estático. Abra `index.html` no navegador ou publique com GitHub Pages.
 
+## Assistente NEXORA AI
+
+Três motores, escolhidos em **Inteligência artificial › Motor do assistente**:
+
+| Motor | Como funciona | Custo |
+|---|---|---|
+| Modo analítico | Sem IA. Entende pedidos de DRE, comparação, despesas, previsão de caixa, simulação, documentos pendentes e análise aos sócios, e responde com os dados e a base de cálculo. | Gratuito |
+| Claude com sua chave da API | Perguntas livres em linguagem natural e leitura de PDFs e fotos, usando a biblioteca oficial da Anthropic (`vendor/anthropic-sdk-1.9.0.mjs`) e o modelo `claude-opus-5-5`. A chave fica no navegador do usuário. | Cobrado na conta da chave |
+| Claude no app | Quando a página é aberta dentro do Claude. | Conta do Claude |
+
+Em todos os modos o assistente só lê dados: usa as ferramentas `get_financial_summary`, `generate_dre`, `compare_periods`, `analyze_expenses`, `forecast_cashflow`, `simulate_budget`, `list_pending_documents` e `generate_management_report`.
+
+> Em produção, a chave da API deve ficar em um servidor (por exemplo, uma função no Supabase ou Netlify), e não no navegador.
+
 ## Limitações do protótipo
 
 - Sem servidor: não há login, banco de dados compartilhado nem armazenamento de arquivos.
-- O assistente de IA e a leitura de PDFs e fotos funcionam somente quando a página é aberta no Claude; publicada fora dele, essas funções aparecem como indisponíveis.
+- Sem login: os dados ficam no navegador de cada pessoa.
 - Prazos fiscais e estimativas tributárias são gerais e devem ser validados por um contador.

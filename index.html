@@ -450,7 +450,7 @@ function parseNum(s) {
   if (typeof s === 'number') return s;
   s = String(s ?? '').trim().replace(/R\$\s?/i, '').replace(/\s/g, '');
   const neg = /^\(.*\)$/.test(s) || /-$/.test(s) || /^[-−]/.test(s); s = s.replace(/[()\-−]/g, '');
-  if (s.includes(',') && s.lastIndexOf(',') > s.lastIndexOf('.')) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, '');
+  if (s.includes(',') && s.lastIndexOf(',') > s.lastIndexOf('.')) s = s.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); else s = s.replace(/,/g, '');
   const n = parseFloat(s); return isNaN(n) ? NaN : neg ? -n : n;
 }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, 3800); }
@@ -801,7 +801,7 @@ function renderNav() {
   const v = view(), venc = S.titulos.filter(t => !t.pago && t.venc < TODAY).length, pend = S.lanc.filter(l => !isOk(l)).length + S.docs.filter(d => d.status === 'erro').length;
   $('nav').innerHTML = `<div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#6545E8"/><path d="M10 22V10l12 12V10" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.4" fill="#A18AFB"/><circle cx="22" cy="22" r="2.4" fill="#A18AFB"/></svg><div><b>NEXORA</b><small>Conexão entre dados e decisões</small></div></div>` +
     VIEWS.map(([k, l]) => `<a href="#${k}" ${k === v ? 'class="on" aria-current="page"' : ''}><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[k]}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>${l}${k === 'financeiro' && venc ? `<span class="badge" aria-label="${venc} vencidos">${venc}</span>` : ''}${k === 'documentos' && pend ? `<span class="badge" aria-label="${pend} pendências">${pend}</span>` : ''}</a>`).join('') +
-    `<div class="rail-foot">Protótipo funcional. Os dados ficam salvos apenas neste navegador.<br><span style="opacity:.7">Versão 1.2 · 01/12/2026</span></div>`;
+    `<div class="rail-foot">Protótipo funcional. Os dados ficam salvos apenas neste navegador.<br><span style="opacity:.7">Versão 1.3 · 01/12/2026</span></div>`;
 }
 function renderTop() {
   const e = S.empresa, n = notificacoes();
@@ -1376,7 +1376,7 @@ async function importFiles(files, retryId) {
     } catch (err) { Object.assign(doc, { status: 'erro', erro: err.message || 'Falha ao ler o arquivo.' }); log('Importação', `${f.name}: erro (${doc.erro})`); }
   }
   save();
-  if (ia.length) { if (!AI.ok()) { ia.forEach(([f, d]) => Object.assign(d, { status: 'erro', etapa: 1, erro: 'A leitura de PDF e imagem usa a IA, que só funciona com a página aberta no Claude. Envie o XML ou o extrato, ou abra no Claude.' })); save(); }
+  if (ia.length) { if (!AI.ok()) { ia.forEach(([f, d]) => Object.assign(d, { status: 'erro', etapa: 1, erro: 'A leitura de PDF e foto usa a IA. Ative o Claude em Inteligência artificial › Motor do assistente (com sua chave da API) e envie de novo, ou envie o XML ou o extrato.' })); save(); }
     else for (const [f, d] of ia) { render(); await AI.extract(f, d); } }
   const errs = S.docs.filter(d => files.some(f => f.name === d.nome) && d.status === 'erro').length;
   TAB.documentos = n || ia.length ? 'conferir' : 'importar';
@@ -1455,12 +1455,102 @@ async function exportReport(b) {
 // ===================================================================
 // 11 NEXORA AI — serviço isolado, ferramentas controladas, somente leitura
 // ===================================================================
+// Provedores de IA intercambiáveis: 'app' (Claude no app), 'api' (sua chave da Anthropic), 'local' (modo analítico, sem IA)
+const KEY_API = 'nexora-anthropic-key', KEY_MODE = 'nexora-ai-mode';
+const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const lsSet = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); return true; } catch (e) { return false; } };
 const AI = {
-  svc: null, // provedor atual (Claude via artifact runtime); trocar aqui troca o modelo
+  appSvc: null,
+  key() { return lsGet(KEY_API); },
+  pref() { return lsGet(KEY_MODE) || 'auto'; },
+  canApi() { return STANDALONE; },
+  mode() {
+    const p = this.pref();
+    if (p === 'app' && this.appSvc) return 'app';
+    if (p === 'api' && this.canApi() && this.key()) return 'api';
+    if (p === 'local') return 'local';
+    return this.appSvc ? 'app' : this.canApi() && this.key() ? 'api' : 'local';
+  },
+  get svc() { const m = this.mode(); return m === 'app' ? this.appSvc : m === 'api' ? apiSvc : null; },
   ok() { return !!this.svc; },
-  err(c) { return ({ not_granted: 'Você não permitiu o uso da IA nesta página. Recarregue para permitir.', rate_limited: 'Muitas solicitações seguidas. Espere um minuto e tente de novo.', aborted: 'Resposta interrompida.', images_unavailable: 'Esta visualização não permite enviar imagens à IA.' }[c] || 'A IA não respondeu agora. Tente de novo em instantes.'); },
+  err(c, msg) { return ({ not_granted: 'Você não permitiu o uso da IA nesta página. Recarregue para permitir.', rate_limited: 'Muitas solicitações seguidas. Espere um minuto e tente de novo.', aborted: 'Resposta interrompida.', images_unavailable: 'Esta visualização não permite enviar imagens à IA.', auth: 'A chave da API foi recusada. Confira se ela está correta e ativa em console.anthropic.com.', no_key: 'Informe sua chave da API em Motor do assistente.', sdk: 'Não consegui carregar a biblioteca da Anthropic. Verifique a conexão e recarregue a página.', network: 'Sem conexão com a API da Anthropic. Verifique a internet e tente de novo.', refusal: 'O modelo recusou esta solicitação. Reformule a pergunta.', billing: 'A conta da chave está sem créditos. Adicione créditos em console.anthropic.com.', bad_request: `A API recusou a requisição${msg ? ': ' + msg : ''}.` }[c] || 'A IA não respondeu agora. Tente de novo em instantes.'); },
 };
-window.claude?.use?.('sample').then(s => { AI.svc = s; if (view() === 'ia') render(); }).catch(() => {});
+window.claude?.use?.('sample').then(s => { AI.appSvc = s; if (view() === 'ia') render(); }).catch(() => {});
+
+// Cliente oficial da Anthropic (SDK TypeScript), carregado só quando o modo "api" é usado
+const SDK_SRC = './vendor/anthropic-sdk-1.9.0.mjs';
+const API_MODEL = 'claude-opus-5-5';
+const API_BASE = { model: API_MODEL, max_tokens: 16000, output_config: { effort: 'medium' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+let _client = null, _clientKey = null;
+async function apiClient() {
+  const key = AI.key(); if (!key) throw { code: 'no_key' };
+  if (_client && _clientKey === key) return _client;
+  let mod; try { mod = await import(SDK_SRC); } catch (e) { throw { code: 'sdk' }; }
+  _client = new mod.default({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 2 }); _clientKey = key;
+  return _client;
+}
+function apiErr(e) {
+  if (e && e.code && !e.status) return e;
+  const st = e?.status, msg = e?.error?.error?.message || e?.message || '';
+  if (e?.name === 'AbortError' || /abort/i.test(e?.constructor?.name || '') || /aborted/i.test(msg)) return { code: 'aborted' };
+  if (st === 401 || st === 403) return { code: 'auth' };
+  if (st === 429) return { code: 'rate_limited' };
+  if (st === 400 && /credit|billing/i.test(msg)) return { code: 'billing' };
+  if (st === 400 || st === 404) return { code: 'bad_request', message: msg };
+  if (!st) return { code: 'network' };
+  return { code: 'api', message: msg };
+}
+const blobB64 = b => new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = err; r.readAsDataURL(b); });
+function parseJsonLoose(t) {
+  t = String(t || '').replace(/```(?:json)?/gi, '').trim();
+  const i = Math.min(...['{', '['].map(c => { const k = t.indexOf(c); return k < 0 ? Infinity : k; }));
+  const j = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
+  if (!isFinite(i) || j < i) throw { code: 'parse' };
+  return JSON.parse(t.slice(i, j + 1));
+}
+// Laço de ferramentas (manual) com streaming do texto. Ferramentas são somente leitura.
+async function apiSvc(msgs, { tools = [], signal, onText } = {}) {
+  const client = await apiClient();
+  const apiTools = tools.map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema, eager_input_streaming: true }));
+  const byName = Object.fromEntries(tools.map(t => [t.name, t]));
+  const messages = msgs.map(m => ({ role: m.role, content: m.content }));
+  let done = '';
+  try {
+    for (let turn = 0; turn < 12; turn++) {
+      const stream = client.beta.messages.stream({ ...API_BASE, tools: apiTools, messages }, { signal });
+      stream.on('text', (_d, snap) => onText?.({ text: done + snap }));
+      const res = await stream.finalMessage();
+      if (res.stop_reason === 'refusal') throw { code: 'refusal', text: done };
+      const txt = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
+      messages.push({ role: 'assistant', content: res.content });
+      if (res.stop_reason === 'pause_turn') { done += txt; continue; }
+      const uses = res.content.filter(b => b.type === 'tool_use');
+      if (res.stop_reason !== 'tool_use' || !uses.length) return { text: done + txt, truncated: res.stop_reason === 'max_tokens' };
+      if (txt) done += txt + '\n\n';
+      const results = [];
+      for (const u of uses) {
+        const t = byName[u.name];
+        if (!t || !u.input || typeof u.input !== 'object' || Array.isArray(u.input)) { results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Entrada inválida ou ferramenta desconhecida.', is_error: true }); continue; }
+        try { results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(await t.execute(u.input)) }); }
+        catch (err) { results.push({ type: 'tool_result', tool_use_id: u.id, content: `Erro ao executar: ${err?.message || err}`, is_error: true }); }
+      }
+      messages.push({ role: 'user', content: results });
+    }
+    return { text: done, truncated: true };
+  } catch (e) { const x = apiErr(e); x.text = x.text || done; throw x; }
+}
+apiSvc.json = async (prompt, { images = [] } = {}) => {
+  const client = await apiClient(), content = [];
+  for (const f of images) {
+    const type = f.type || (/\.pdf$/i.test(f.name || '') ? 'application/pdf' : 'image/png'), data = await blobB64(f);
+    content.push(type === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } } : { type: 'image', source: { type: 'base64', media_type: type, data } });
+  }
+  content.push({ type: 'text', text: prompt });
+  let res;
+  try { res = await client.beta.messages.create({ ...API_BASE, messages: [{ role: 'user', content }] }); } catch (e) { throw apiErr(e); }
+  if (res.stop_reason === 'refusal') throw { code: 'refusal' };
+  return parseJsonLoose(res.content.filter(b => b.type === 'text').map(b => b.text).join(''));
+};
 const mArg = (s, def) => /^\d{4}-\d{2}$/.test(s || '') ? s : def;
 function monthsBetween(a, b) { const ms = months(); if (!ms.length) return []; a = mArg(a, ms[ms.length - 1]); b = mArg(b, a); if (a > b) [a, b] = [b, a]; return range(a, b); }
 function unArg(nome) { if (!nome || /consolid|todas|total/i.test(nome)) return 'all'; if (/corporat/i.test(nome)) return ''; const u = S.unidades.find(x => x.nome.toLowerCase().includes(String(nome).toLowerCase())); return u ? u.id : 'all'; }
@@ -1504,16 +1594,113 @@ REGRAS:
 4. Seu acesso é somente leitura. Se pedirem para criar, alterar, aprovar ou excluir registros, explique em qual tela o usuário faz isso; nunca diga que fez.
 5. Se faltar dado para responder, diga qual dado falta e onde cadastrá-lo.`;
 }
+// ===== Modo analítico: responde sem IA, executando as mesmas ferramentas =====
+const NUMW = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12 };
+const MESN = { janeiro: 1, fevereiro: 2, 'março': 3, marco: 3, abril: 4, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12, jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
+function mesesNaPergunta(q) {
+  const ms = months(), last = ms[ms.length - 1] || TODAY.slice(0, 7), hits = [];
+  const mk = (mm, y) => { mm = String(mm).padStart(2, '0'); if (!y) { y = +last.slice(0, 4); if (`${y}-${mm}` > last) y--; } else if (String(y).length === 2) y = 2000 + +y; return `${y}-${mm}`; };
+  for (const m of q.matchAll(/\b(janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b(?:\s+de\s+(\d{4}))?/gi)) hits.push([m.index, mk(MESN[m[1].toLowerCase()], m[2])]);
+  for (const m of q.matchAll(/\b(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\/(\d{2,4})\b/gi)) hits.push([m.index, mk(MESN[m[1].toLowerCase()], m[2])]);
+  for (const m of q.matchAll(/\b(\d{1,2})\/(\d{4})\b/g)) if (+m[1] >= 1 && +m[1] <= 12) hits.push([m.index, mk(m[1], m[2])]);
+  for (const m of q.matchAll(/\b(\d{4})-(\d{2})\b/g)) hits.push([m.index, `${m[1]}-${m[2]}`]);
+  return hits.sort((a, b) => a[0] - b[0]).map(h => h[1]);
+}
+function numNaPergunta(q, re) { const m = q.match(re); if (!m) return null; const v = m[1].toLowerCase(); return NUMW[v] ?? parseNum(v); }
+function unidadeNaPergunta(q) { const u = S.unidades.find(x => q.toLowerCase().includes(x.nome.toLowerCase())); return u ? u.nome : /corporativ/i.test(q) ? 'Corporativo' : undefined; }
+const brl = v => money(v);
+const vp = (a, b) => a ? pct((b - a) / Math.abs(a)) : '–';
+function baseCalc(periodo, origem, formulas, lim) {
+  return `\n\n**Base de cálculo**\n- Período analisado: ${periodo}\n- Origem dos dados: ${origem.join('; ')}\n${formulas.length ? `- Fórmulas: ${formulas.join('; ')}\n` : ''}- Limitações: ${lim.length ? lim.join(' ') : 'nenhuma identificada.'}`;
+}
+function localAnswer(q) {
+  const ms = months(), last = ms[ms.length - 1], used = [], T = (name, args) => { used.push(`${name}(${Object.entries(args).filter(([, v]) => v != null).map(([k, v]) => `${k}=${v}`).join(', ')})`); return AI_TOOLS.find(t => t.name === name).run(args); };
+  if (!last && !/document|pendent|process/i.test(q)) return { text: 'Ainda não há lançamentos aprovados. Importe extratos e notas em **Documentos** ou lance em **Contabilidade**, e depois pergunte de novo.', tools: used };
+  const found = mesesNaPergunta(q), un = unidadeNaPergunta(q), ql = q.toLowerCase();
+  const fora = found.filter(m => !ms.includes(m));
+  if (fora.length && !/previs|proje|simul|document/i.test(ql)) return { text: `Não há lançamentos aprovados em ${fora.map(mLabel).join(', ')}. Os dados disponíveis vão de **${perLabel(ms)}**.`, tools: used };
+  // Documentos pendentes
+  if (/document|arquivo|pendente|n[aã]o foram processad|confer[eê]ncia|importa/i.test(ql)) {
+    const r = T('list_pending_documents', {});
+    let t = r.documentos.length ? `Há **${r.documentos.length} documento(s)** ainda não concluídos, de ${r.total_documentos} recebidos:\n\n| Arquivo | Tipo | Situação | Etapa | Observação |\n|---|---|---|---|---|\n${r.documentos.map(d => `| ${d.arquivo} | ${d.tipo} | ${d.situacao} | ${d.etapa} | ${d.erro || d.alertas.join('; ') || '–'} |`).join('\n')}` : 'Todos os documentos recebidos foram processados e aprovados.';
+    if (r.lancamentos_em_conferencia.length) t += `\n\nAlém disso, **${r.lancamentos_em_conferencia.length} lançamento(s)** aguardam conferência e ainda não entram nos relatórios:\n\n| Data | Histórico | Conta sugerida | Valor | Alerta |\n|---|---|---|---|---|\n${r.lancamentos_em_conferencia.map(l => `| ${l.data} | ${l.historico} | ${l.conta_sugerida} | ${brl(l.valor)} | ${l.alertas.join('; ') || '–'} |`).join('\n')}\n\nAprove ou corrija em **Documentos › Conferência de dados**.`;
+    return { text: t + baseCalc('situação atual', ['list_pending_documents: cadastro de documentos e lançamentos em conferência'], [], []), tools: used };
+  }
+  // Simulação
+  if (/simul|e se\b|cen[aá]rio|redu[cç]|cortar|corte|contrat|aumentar|investir/i.test(ql)) {
+    const p = numNaPergunta(ql, /(\d+(?:[.,]\d+)?)\s*%/), neg = /redu|cort|diminu|economi/i.test(ql);
+    const a = { meses: numNaPergunta(ql, /(\d+|um|dois|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\s+mes/) || 12 };
+    const receita = /receita|venda|fatur/i.test(ql) && /cresc|aument|sub/i.test(ql);
+    if (p != null) { if (receita) a.crescimento_receita_pct_mes = p; else a.variacao_despesas_operacionais_pct = neg ? -p : p; }
+    const nc = numNaPergunta(ql, /contrat\w*\s+(\d+|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)/); if (nc) a.novas_contratacoes = nc;
+    const sal = numNaPergunta(ql, /sal[aá]rio\s+(?:m[eé]dio\s+)?(?:de\s+)?r?\$?\s*([\d.,]+)/); if (sal) a.salario_medio = sal;
+    const inv = ql.match(/invest\w*\s+(?:de\s+)?r?\$?\s*([\d.,]+)\s*(mil)?/); if (inv) a.investimento = parseNum(inv[1]) * (inv[2] ? 1000 : 1);
+    if (Object.keys(a).length === 1) a.variacao_despesas_operacionais_pct = -10;
+    const r = T('simulate_budget', a), b = r.cenario_base, sm = r.cenario_simulado;
+    const desc = [a.variacao_despesas_operacionais_pct != null && `${a.variacao_despesas_operacionais_pct < 0 ? 'redução' : 'aumento'} de ${Math.abs(a.variacao_despesas_operacionais_pct)}% nas despesas operacionais fixas`, a.crescimento_receita_pct_mes != null && `crescimento de ${a.crescimento_receita_pct_mes}% ao mês na receita`, a.novas_contratacoes && `${a.novas_contratacoes} contratação(ões) com salário de ${brl(a.salario_medio || S.sim.salario)}`, a.investimento && `investimento de ${brl(a.investimento)}`].filter(Boolean).join(', ');
+    const rows = [['Receita', 'receita'], ['Despesas operacionais fixas', 'despesas_fixas'], ['EBITDA', 'ebitda'], ['Resultado líquido', 'resultado_liquido'], ['Saldo de caixa no fim', 'saldo_final_caixa'], ['Menor saldo de caixa', 'menor_saldo'], ['Ponto de equilíbrio mensal', 'ponto_equilibrio_mensal'], ['Capital de giro necessário', 'capital_de_giro_necessario']];
+    const dl = sm.resultado_liquido - b.resultado_liquido;
+    return { text: `Simulação de **${desc}** em ${r.horizonte_meses} meses. Nada foi gravado.\n\nO resultado líquido acumulado ${dl >= 0 ? 'sobe' : 'cai'} **${brl(Math.abs(dl))}** (de ${brl(b.resultado_liquido)} para ${brl(sm.resultado_liquido)}), e o caixa termina em **${brl(sm.saldo_final_caixa)}**${a.variacao_despesas_operacionais_pct != null ? `. A base mensal de despesas operacionais fixas é ${brl(r.despesas_operacionais_fixas_mensais_base)}` : ''}.\n\n| Indicador (${r.horizonte_meses} meses) | Cenário base | Simulado | Diferença |\n|---|---|---|---|\n${rows.map(([l, k]) => `| ${l} | ${b[k] == null ? '–' : brl(b[k])} | ${sm[k] == null ? '–' : brl(sm[k])} | ${b[k] == null || sm[k] == null ? '–' : brl(sm[k] - b[k])} |`).join('\n')}\n\nPara ajustar outras premissas, use **Planejamento › Simulador**.` + baseCalc(`projeção de ${r.horizonte_meses} meses a partir da média de ${r.base_media}`, ['simulate_budget: média dos 3 últimos meses aprovados + premissas do simulador'], [r.formulas.despesas_operacionais, `ponto de equilíbrio = ${r.formulas.ponto_equilibrio}`, `capital de giro = ${r.formulas.capital_de_giro}`], r.limitacoes), tools: used };
+  }
+  // Previsão de caixa
+  if (/previs|proje[cç]|pr[oó]ximos|fluxo de caixa|caixa/i.test(ql) && !/compar/i.test(ql)) {
+    const n = Math.min(12, numNaPergunta(ql, /(\d+|um|dois|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\s+mes/) || 6);
+    const r = T('forecast_cashflow', { meses: n }), fim = r.projecao[r.projecao.length - 1], abaixo = r.caixa_minimo_meta && r.menor_saldo.valor < r.caixa_minimo_meta;
+    return { text: `Saldo hoje: **${brl(r.saldo_inicial_hoje)}**. Em ${n} meses, a projeção chega a **${brl(fim.saldo_final)}** (${fim.mes}). O menor saldo é ${brl(r.menor_saldo.valor)} em ${r.menor_saldo.mes}${r.caixa_minimo_meta ? `, ${abaixo ? '**abaixo**' : 'acima'} do caixa mínimo da meta (${brl(r.caixa_minimo_meta)})` : ''}.\n\n| Mês | Recebimentos | Pagamentos | Saldo final |\n|---|---|---|---|\n${r.projecao.map(x => `| ${x.mes} | ${brl(x.recebimentos)} | ${brl(-x.pagamentos)} | ${brl(x.saldo_final)} |`).join('\n')}\n\nCompromissos já cadastrados em Financeiro:\n\n| Mês | A receber | A pagar |\n|---|---|---|\n${r.titulos_em_aberto_por_mes.map(x => `| ${x.mes} | ${brl(x.a_receber)} | ${brl(-x.a_pagar)} |`).join('\n')}` + baseCalc(`${n} meses a partir de hoje, base ${r.base_media}`, ['forecast_cashflow: saldo realizado, média operacional dos últimos 3 meses e títulos em aberto'], [r.metodo, `premissas: vendas +${r.premissas.crescimento_mensal_pct}%/mês, despesas fixas +${r.premissas.reajuste_fixas_pct}%/mês, parcelas ${brl(r.premissas.parcelas_emprestimo)}/mês`], r.limitacoes), tools: used };
+  }
+  // Relatório para sócios
+  if (/s[oó]cio|relat[oó]rio|apresent|an[aá]lise financeira|resumo executivo|sa[uú]de financeira/i.test(ql)) {
+    const m = found[0] || last, r = T('generate_management_report', { mes: m }), A = r.dre_mes_anterior, B = r.dre_mes;
+    const rb = B['RECEITA BRUTA'], ll = B['RESULTADO LÍQUIDO'], rl = B['RECEITA LÍQUIDA'], cx = r.caixa;
+    const ind = Object.fromEntries(r.indicadores.map(i => [i.indicador, i]));
+    const alta = r.maiores_aumentos_de_gasto.filter(x => x.variacao > 0).slice(0, 3);
+    const pontos = [];
+    if (ll < 0) pontos.push(`Prejuízo de ${brl(-ll)} no mês.`);
+    if (r.pendencias.contas_vencidas) pontos.push(`${r.pendencias.contas_vencidas} conta(s) vencida(s) em Financeiro.`);
+    if (r.pendencias.conferencia) pontos.push(`${r.pendencias.conferencia} lançamento(s) aguardando conferência, fora deste relatório.`);
+    if (r.pendencias.documentos_com_erro) pontos.push(`${r.pendencias.documentos_com_erro} documento(s) com erro de processamento.`);
+    alta.filter(x => parseFloat(String(x.variacao_pct).replace(',', '.')) > 10).forEach(x => pontos.push(`${x.conta.replace(/^\S+\s/, '')} subiu ${x.variacao_pct} sobre o mês anterior.`));
+    const M = r.metas, metas = [M.fat && `faturamento ${rb >= M.fat ? 'atingido' : 'não atingido'} (${brl(rb)} de ${brl(M.fat)})`, M.margem && `margem líquida ${rl && ll / rl * 100 >= M.margem ? 'atingida' : 'não atingida'} (${pct(rl ? ll / rl : 0)} de ${M.margem}%)`].filter(Boolean);
+    return { text: `#### Análise financeira · ${MESL[+m.slice(5) - 1]} de ${m.slice(0, 4)}\n**${S.empresa.fantasia || S.empresa.nome}**\n\n**Resultado.** A receita bruta foi de ${brl(rb)} (${vp(A['RECEITA BRUTA'], rb)} sobre o mês anterior). O resultado líquido ficou em **${brl(ll)}**, margem de ${pct(rl ? ll / rl : 0)} sobre a receita líquida, e o EBITDA em ${brl(B.EBITDA)}.\n\n| Linha | Mês anterior | ${mLabel(m)} | Variação |\n|---|---|---|---|\n${['RECEITA BRUTA', 'RECEITA LÍQUIDA', 'LUCRO BRUTO', 'EBITDA', 'RESULTADO OPERACIONAL', 'RESULTADO LÍQUIDO'].map(k => `| ${k.charAt(0) + k.slice(1).toLowerCase()} | ${brl(A[k])} | ${brl(B[k])} | ${vp(A[k], B[k])} |`).join('\n')}\n\n**Caixa.** Saldo hoje de ${brl(cx.saldo_hoje)}; previsto ${cx.previsto_3_meses.map(x => `${brl(x.saldo)} em ${x.mes}`).join(', ')} considerando as contas cadastradas.\n\n**Indicadores.**\n${['Margem bruta', 'Margem operacional', 'Ponto de equilíbrio mensal', 'Liquidez corrente', 'Prazo médio de recebimento'].map(n => ind[n] && `- ${n}: ${ind[n].ausente ? `sem cálculo (${ind[n].ausente})` : ind[n].valor}`).filter(Boolean).join('\n')}\n\n**Unidades.**\n\n| Unidade | Receita | Margem de contribuição | Resultado direto |\n|---|---|---|---|\n${r.unidades.map(u => `| ${u.unidade} | ${brl(u.receita)} | ${brl(u.margem_contribuicao)} | ${brl(u.resultado_direto)} |`).join('\n')}\n\n${alta.length ? `**Gastos que mais cresceram.**\n${alta.map(x => `- ${x.conta}: ${brl(x.atual)} (${x.variacao_pct === 'sem base anterior' ? 'sem base anterior' : '+' + x.variacao_pct})`).join('\n')}\n\n` : ''}${metas.length ? `**Metas.** ${metas.join('; ')}.\n\n` : ''}**Pontos de atenção.**\n${pontos.length ? pontos.map(x => `- ${x}`).join('\n') : '- Nenhum ponto crítico identificado nos dados.'}` + baseCalc(`${mLabel(m)} comparado a ${mLabel(addMonth(m, -1))}`, [`generate_management_report: ${r.lancamentos_aprovados} lançamentos aprovados no mês, Financeiro, metas e documentos`], ['margem líquida = resultado líquido ÷ receita líquida', 'variação = (mês − mês anterior) ÷ |mês anterior|'], r.limitacoes), tools: used };
+  }
+  // Comparação
+  if (/compar|versus|\bvs\.?\b|em rela[cç][aã]o|contra/i.test(ql) || found.length >= 2) {
+    let [a, b] = found.length >= 2 ? found.slice(0, 2).sort() : found.length === 1 ? [addMonth(found[0], -1), found[0]] : [ms[ms.length - 2] || last, last];
+    const r = T('compare_periods', { a_inicio: a, b_inicio: b, unidade: un }), L = Object.fromEntries(r.linhas.map(x => [x.conta, x]));
+    const k = ['RECEITA BRUTA', 'LUCRO BRUTO', 'EBITDA', 'RESULTADO LÍQUIDO'].map(n => L[n]);
+    const piora = r.linhas.filter(x => !/^[A-Z ]+$/.test(x.conta) && x.variacao < -0.005 && x.a < 0).sort((x, y) => x.variacao - y.variacao).slice(0, 3);
+    return { text: `Em **${mLabel(b)}**, comparado a **${mLabel(a)}**${un ? ` (${un})` : ''}: receita bruta ${brl(k[0].b)} (${k[0].variacao_pct ?? '–'}), lucro bruto ${brl(k[1].b)} (${k[1].variacao_pct ?? '–'}) e resultado líquido **${brl(k[3].b)}** (${k[3].variacao >= 0 ? '+' : ''}${brl(k[3].variacao)}).${piora.length ? ` As linhas que mais pesaram contra o resultado: ${piora.map(x => `${x.conta.toLowerCase()} (${brl(x.variacao)})`).join(', ')}.` : ''}\n\n| Conta | ${mLabel(a)} | ${mLabel(b)} | Variação | Var. % |\n|---|---|---|---|---|\n${r.linhas.map(x => `| ${x.conta} | ${brl(x.a)} | ${brl(x.b)} | ${brl(x.variacao)} | ${x.variacao_pct ?? '–'} |`).join('\n')}` + baseCalc(`${mLabel(a)} e ${mLabel(b)}`, [`compare_periods: ${r.periodo_a.lancamentos_aprovados} e ${r.periodo_b.lancamentos_aprovados} lançamentos aprovados`], [r.formula_variacao, 'despesas aparecem negativas: variação negativa nelas significa gasto maior'], [...new Set([...r.periodo_a.limitacoes, ...r.periodo_b.limitacoes])]), tools: used };
+  }
+  // Despesas
+  if (/despesa|gasto|custo|cresce|aument|subi/i.test(ql)) {
+    const ini = found[0] || last, fim = found[1] || ini, r = T('analyze_expenses', { inicio: ini, fim, unidade: un });
+    const up = r.linhas.filter(x => x.variacao > 0).slice(0, 6), down = r.linhas.filter(x => x.variacao < 0).slice(-3).reverse();
+    return { text: `${up.length ? `As despesas que mais cresceram em **${r.periodo}**, comparado a ${r.periodo_comparado}, foram **${up.slice(0, 3).map(x => x.conta.replace(/^\S+\s/, '')).join(', ')}**.` : `Nenhuma despesa cresceu em ${r.periodo} comparado a ${r.periodo_comparado}.`} A receita foi de ${brl(r.receita_atual)} (${vp(r.receita_anterior, r.receita_atual)}).\n\n| Conta | ${r.periodo_comparado} | ${r.periodo} | Variação | Var. % | % da receita |\n|---|---|---|---|---|---|\n${up.map(x => `| ${x.conta} | ${brl(x.anterior)} | ${brl(x.atual)} | ${brl(x.variacao)} | ${x.variacao_pct} | ${x.pct_receita} |`).join('\n')}${down.length ? `\n\nCaíram: ${down.map(x => `${x.conta.replace(/^\S+\s/, '')} (${brl(x.variacao)})`).join(', ')}.` : ''}` + baseCalc(`${r.periodo} contra ${r.periodo_comparado}`, [`analyze_expenses: ${r.lancamentos_aprovados} lançamentos aprovados`], [r.formula], r.limitacoes), tools: used };
+  }
+  // DRE
+  if (/\bdre\b|demonstra|resultado|lucro|receita|margem|fatur/i.test(ql)) {
+    const ini = found[0] || last, fim = found[1] || ini, r = T('generate_dre', { inicio: ini, fim, unidade: un }), d = r.dre, rb = d['RECEITA BRUTA'];
+    return { text: `DRE de **${r.periodo}** (${r.unidade}): receita bruta de ${brl(rb)}, lucro bruto de ${brl(d['LUCRO BRUTO'])} e resultado líquido de **${brl(d['RESULTADO LÍQUIDO'])}**, margem de ${pct(d['RECEITA LÍQUIDA'] ? d['RESULTADO LÍQUIDO'] / d['RECEITA LÍQUIDA'] : 0)} sobre a receita líquida.\n\n| Conta | Valor | AV % |\n|---|---|---|\n${Object.entries(d).map(([k, v]) => `| ${/^[A-Z ]+$/.test(k) ? `**${k}**` : k} | ${brl(v)} | ${rb ? pct(v / rb) : '–'} |`).join('\n')}` + baseCalc(r.periodo, [`generate_dre: ${r.lancamentos_aprovados} lançamentos aprovados (${r.unidade})`, `impostos ${r.impostos}`], [`receita líquida = ${DRE_FORM.rl}`, `lucro bruto = ${DRE_FORM.lb}`, `EBITDA = ${DRE_FORM.ebitda}`, 'AV % = linha ÷ receita bruta'], r.limitacoes), tools: used };
+  }
+  // Resumo geral
+  const ini = found[0] || ms[Math.max(0, ms.length - 3)], fim = found[1] || (found[0] ? found[0] : last), r = T('get_financial_summary', { inicio: ini, fim });
+  return { text: `Resumo de **${r.periodo}**: receita bruta de ${brl(r.receita_bruta)}, resultado líquido de **${brl(r.resultado_liquido)}** e EBITDA de ${brl(r.ebitda)}. Caixa hoje: ${brl(r.saldo_caixa_hoje)}; a receber ${brl(r.contas_a_receber_aberto)} (vencidos ${brl(r.contas_a_receber_vencidas)}); a pagar ${brl(r.contas_a_pagar_aberto)}.\n\n| Indicador | Valor | Fórmula |\n|---|---|---|\n${r.indicadores.map(i => `| ${i.indicador} | ${i.ausente ? 'sem cálculo' : i.valor} | ${i.formula} |`).join('\n')}\n\nNo modo analítico eu entendo pedidos sobre: **DRE** de um mês, **comparação** entre meses, **despesas que cresceram**, **previsão de caixa**, **simulações** (cortes, crescimento, contratações), **documentos pendentes** e **análise para os sócios**. Para perguntas livres, ative o Claude em Motor do assistente.` + baseCalc(r.periodo, [`get_financial_summary: ${r.lancamentos_aprovados} lançamentos aprovados, Financeiro`], ['indicadores com as fórmulas da tabela'], r.limitacoes), tools: used };
+}
+
+const MODE_INFO = { local: ['Modo analítico', 'Sem IA e sem custo. Responde pedidos sobre DRE, comparações, despesas, previsão de caixa, simulações, documentos e análise aos sócios.'], api: ['Claude com sua chave da API', 'Perguntas livres em linguagem natural e leitura de PDFs e fotos. O uso é cobrado na conta da chave.'], app: ['Claude no app', 'Disponível quando a página é aberta dentro do Claude.'] };
 function vIA() {
-  const ok = AI.ok();
+  const mode = AI.mode(), busy = !!aiCtl, key = AI.key();
+  const opt = (k, dis) => `<label class="row" style="align-items:flex-start;gap:10px;flex-wrap:nowrap;${dis ? 'opacity:.55' : ''}"><input type="radio" name="aiMode" value="${k}" data-on="aiMode" ${mode === k ? 'checked' : ''} ${dis ? 'disabled' : ''} style="margin-top:4px"><span><b>${MODE_INFO[k][0]}</b>${mode === k ? ' ' + badge('success', '✓', 'Em uso') : ''}<br><span class="muted">${MODE_INFO[k][1]}</span></span></label>`;
   return `<div class="head"><div><h1>NEXORA AI</h1><p>Assistente que trabalha com os dados registrados na plataforma. Cada resposta mostra as ferramentas consultadas, a origem dos números, as fórmulas, o período e as limitações.</p></div>${chat.length ? '<button data-act="aiClear">Nova conversa</button>' : ''}</div>
     <div class="ai-wrap"><div class="card" aria-live="polite">
-      ${ok ? '' : `<div style="margin-bottom:12px">${errorState('Assistente indisponível nesta visualização', 'O NEXORA AI funciona com a página aberta no Claude e com sua permissão. Todo o restante do sistema funciona normalmente.')}</div>`}
-      <div class="chips" style="margin-bottom:14px">${SUGG.map(q => `<button type="button" data-act="aiAsk" data-q="${esc(q)}" ${ok && !aiCtl ? '' : 'disabled'}>${esc(q)}</button>`).join('')}</div>
+      <div class="row" style="margin-bottom:12px">${badge(mode === 'local' ? 'neutral' : 'primary', mode === 'local' ? '≡' : '✦', MODE_INFO[mode][0])}<span class="small muted">${mode === 'local' ? 'Respostas montadas pelas regras da plataforma, sem IA.' : mode === 'api' ? `Modelo ${API_MODEL}.` : 'Usando sua conta do Claude.'}</span></div>
+      <div class="chips" style="margin-bottom:14px">${SUGG.map(q => `<button type="button" data-act="aiAsk" data-q="${esc(q)}" ${busy ? 'disabled' : ''}>${esc(q)}</button>`).join('')}</div>
       <div class="chat" id="chat">${chat.length ? chat.map(msgHtml).join('') : `<div class="msg ai"><p>Olá! Consulto DRE, comparações, despesas, previsão de caixa, simulações e documentos pendentes diretamente dos registros aprovados. Escolha uma sugestão ou pergunte.</p></div>`}</div>
-      <form class="row" data-on="aiForm" style="margin-top:12px"><label for="aiQ" class="sr" style="position:absolute;left:-9999px">Pergunta</label><input id="aiQ" placeholder="Ex.: qual unidade teve melhor margem no trimestre?" style="flex:1 1 260px" ${ok ? '' : 'disabled'}><button class="primary" ${ok && !aiCtl ? '' : 'disabled'}>Perguntar</button>${aiCtl ? '<button type="button" data-act="aiStop">Parar</button>' : ''}</form></div>
-      <div class="stack"><div class="card"><h2>Ferramentas do assistente</h2><ul class="list small">${AI_TOOLS.map(t => `<li><code>${t.name}</code></li>`).join('')}</ul><p class="small muted" style="margin:10px 0 0">Somente leitura. Criar, alterar ou aprovar registros exige sua ação nas telas da plataforma.</p></div>
-      <div class="card"><h2>Ler documento com IA</h2><p class="small muted" style="margin-top:-6px">PDF ou foto de fatura, boleto, comprovante, folha ou contrato. O resultado vai para a conferência.</p><label class="btn" for="aiFile">Enviar arquivo</label><input type="file" id="aiFile" accept=".pdf,image/png,image/jpeg,image/webp" hidden ${ok ? '' : 'disabled'}></div></div></div>`;
+      <form class="row" data-on="aiForm" style="margin-top:12px"><label for="aiQ" style="position:absolute;left:-9999px">Pergunta</label><input id="aiQ" placeholder="${mode === 'local' ? 'Ex.: compare setembro com outubro' : 'Ex.: qual unidade teve melhor margem no trimestre?'}" style="flex:1 1 260px"><button class="primary" ${busy ? 'disabled' : ''}>Perguntar</button>${busy ? '<button type="button" data-act="aiStop">Parar</button>' : ''}</form></div>
+      <div class="stack"><div class="card"><h2>Motor do assistente</h2><fieldset style="border:0;padding:0;margin:0;display:grid;gap:12px" class="small"><legend style="position:absolute;left:-9999px">Motor do assistente</legend>${opt('local')}${AI.canApi() ? opt('api', !key) : ''}${opt('app', !AI.appSvc)}</fieldset>
+        ${AI.canApi() ? `<form data-on="aiKey" class="stack" style="margin-top:14px;gap:8px"><label class="f">Chave da API Anthropic<input type="password" id="apiKey" autocomplete="off" spellcheck="false" placeholder="${key ? '•••••••• salva neste navegador' : 'sk-ant-...'}"></label><div class="row"><button class="primary sm">${key ? 'Trocar chave' : 'Salvar e usar'}</button>${key ? '<button type="button" class="sm" data-act="aiTest">Testar conexão</button><button type="button" class="sm" data-act="aiKeyDel">Remover chave</button>' : ''}</div><p class="small muted" style="margin:0" id="aiKeyMsg">Crie uma chave em console.anthropic.com. Ela fica salva só neste navegador e vai direto para a API da Anthropic, sem passar por outro servidor. Não use em computador compartilhado.</p></form>` : ''}</div>
+      <div class="card"><h2>Ferramentas</h2><ul class="list small">${AI_TOOLS.map(t => `<li><code>${t.name}</code></li>`).join('')}</ul><p class="small muted" style="margin:10px 0 0">Somente leitura, nos três modos. Criar, alterar ou aprovar registros exige sua ação nas telas da plataforma.</p></div>
+      <div class="card"><h2>Ler documento com IA</h2><p class="small muted" style="margin-top:-6px">PDF ou foto de fatura, boleto, comprovante, folha ou contrato. O resultado vai para a conferência.${AI.ok() ? '' : ' <b>Requer o Claude ativo</b> (chave da API ou app).'}</p><label class="btn" for="aiFile" ${AI.ok() ? '' : 'aria-disabled="true" style="opacity:.55;pointer-events:none"'}>Enviar arquivo</label><input type="file" id="aiFile" accept=".pdf,image/png,image/jpeg,image/webp" hidden ${AI.ok() ? '' : 'disabled'}></div></div></div>`;
 }
 function msgHtml(m) {
   if (m.role === 'user') return `<div class="msg me">${esc(m.shown ?? m.content)}</div>`;
@@ -1522,17 +1709,26 @@ function msgHtml(m) {
 }
 function paintChat() { const el = $('chat'); if (el) { el.innerHTML = chat.map(msgHtml).join(''); el.scrollTop = 1e6; } }
 async function aiAsk(q) {
-  if (!AI.ok() || aiCtl) return;
-  const first = !chat.some(m => m.role === 'user');
-  chat.push({ role: 'user', content: first ? `${aiPreamble()}\n\nPERGUNTA DO USUÁRIO: ${q}` : q, shown: q });
-  const a = { role: 'assistant', content: '', tools: [], status: 'Analisando…' }; chat.push(a);
+  if (aiCtl) return;
+  const mode = AI.mode();
+  chat.push({ role: 'user', content: q });
+  if (mode === 'local') {
+    let r; try { r = localAnswer(q); } catch (e) { console.error(e); r = { text: '', tools: [], error: 'Não consegui calcular essa resposta com os dados atuais. Tente reformular.' }; }
+    chat.push({ role: 'assistant', content: r.text, tools: r.tools, error: r.error, via: 'local' });
+    log('NEXORA AI', `Modo analítico: ${q.slice(0, 90)} · ${r.tools.map(t => t.split('(')[0]).join(', ') || 'nenhuma'}`); save(); render(); return;
+  }
+  const a = { role: 'assistant', content: '', tools: [], status: 'Analisando…', via: mode }; chat.push(a);
   aiCtl = new AbortController(); render();
-  const msgs = chat.slice(0, -1).filter(m => m.content).map(m => ({ role: m.role, content: m.content }));
+  // Histórico: pares completos + a pergunta atual; regras no início da primeira pergunta
+  const hist = [];
+  for (let i = 0; i < chat.length - 2; i++) if (chat[i].role === 'user' && chat[i + 1]?.role === 'assistant' && chat[i + 1].content) hist.push({ role: 'user', content: chat[i].content }, { role: 'assistant', content: chat[i + 1].content });
+  hist.push({ role: 'user', content: q });
+  hist[0] = { role: 'user', content: `${aiPreamble()}\n\nPERGUNTA DO USUÁRIO: ${hist[0].content}` };
   const tools = AI_TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, execute: input => { const args = Object.entries(input || {}).map(([k, v]) => `${k}=${v}`).join(', '); a.tools.push(`${t.name}(${args})`); a.status = `Consultando ${t.name}…`; paintChat(); return t.run(input || {}); } }));
   try {
-    const { text } = await AI.svc(msgs, { tools, signal: aiCtl.signal, cache: false, onText: ({ text }) => { a.content = text; paintChat(); } });
+    const { text } = await AI.svc(hist, { tools, signal: aiCtl.signal, cache: false, onText: ({ text }) => { a.content = text; paintChat(); } });
     a.content = text; log('NEXORA AI', `Pergunta: ${q.slice(0, 90)} · ferramentas: ${a.tools.map(t => t.split('(')[0]).join(', ') || 'nenhuma'}`); save();
-  } catch (e) { if (e.text) a.content = e.text; a.error = AI.err(e.code); if (!a.content) a.content = ''; }
+  } catch (e) { if (e.text) a.content = e.text; a.error = AI.err(e.code, e.message); if (!a.content) a.content = ''; }
   finally { aiCtl = null; render(); }
 }
 AI.extract = async (f, doc) => {
@@ -1542,7 +1738,8 @@ AI.extract = async (f, doc) => {
 Contas: ${contas}`;
   try {
     let r, ext = f.name.split('.').pop().toLowerCase(); doc.etapa = 1;
-    if (ext === 'pdf') {
+    if (ext === 'pdf' && AI.mode() === 'api') { doc.etapa = 2; r = await AI.svc.json(prompt, { images: [f] }); }
+    else if (ext === 'pdf') {
       await loadLib(LIB.pdfjs); await loadLib(LIB.pdfworker).catch(() => {});
       pdfjsLib.GlobalWorkerOptions.workerSrc = LIB.pdfworker;
       let pdf; try { pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; } catch (e) { throw new Error(/password/i.test(e?.name + e?.message) ? 'O PDF está protegido por senha. Remova a senha e envie de novo.' : 'Não consegui abrir o PDF. O arquivo pode estar corrompido.'); }
@@ -1643,7 +1840,9 @@ const ACT = {
   aprovarTodos: async () => { const p = S.lanc.filter(l => !isOk(l)), alerts = p.filter(l => (l.checks || []).some(c => !c[0])).length; if (!await confirmar({ title: `Aprovar ${p.length} registro(s)?`, body: `${alerts ? `<b>${alerts} com alerta de validação.</b> ` : ''}Eles passam a valer na DRE, no caixa e nos relatórios.`, ok: 'Aprovar todos' })) return; p.forEach(aprovarL); closeDocs(); commit('Aprovação', `Aprovou ${p.length} lançamentos em lote`); toast(`${p.length} aprovado(s).`); },
   iaClassify: b => aiClassify(b),
   export: b => exportReport(b),
-  aiAsk: b => aiAsk(b.dataset.q), aiStop: () => aiCtl?.abort(), aiClear: () => { chat = []; render(); },
+  aiAsk: b => aiAsk(b.dataset.q),
+  aiKeyDel: async () => { if (!await confirmar({ title: 'Remover a chave?', body: 'A chave será apagada deste navegador e o assistente volta para o modo analítico.', ok: 'Remover chave', danger: true })) return; lsSet(KEY_API, ''); lsSet(KEY_MODE, 'local'); _client = null; log('NEXORA AI', 'Chave da API removida'); save(); render(); toast('Chave removida.'); },
+  aiTest: async b => { const m = $('aiKeyMsg'); b.disabled = true; b.innerHTML = '<span class="spin" aria-hidden="true"></span> Testando…'; try { const c = await apiClient(); const r = await c.beta.messages.create({ ...API_BASE, max_tokens: 1024, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Responda apenas: OK' }] }); m.innerHTML = `${badge('success', '✓', 'Conectado')} Modelo ${esc(r.model)} respondeu.`; } catch (e) { const x = apiErr(e); m.innerHTML = `${badge('danger', '✕', 'Falhou')} ${esc(AI.err(x.code, x.message))}`; } finally { b.disabled = false; b.textContent = 'Testar conexão'; } }, aiStop: () => aiCtl?.abort(), aiClear: () => { chat = []; render(); },
   addUn: () => { S.unidades.push({ id: 'u' + Date.now(), nome: `Unidade ${S.unidades.length + 1}`, cnpj: '' }); commit('Unidades', 'Adicionou unidade'); },
   delUn: async b => { const u = S.unidades.find(x => x.id === b.dataset.id); if (!await confirmar({ title: 'Excluir unidade?', body: `${esc(u.nome)} será removida.`, ok: 'Excluir', danger: true })) return; S.unidades = S.unidades.filter(x => x !== u); commit('Unidades', `Excluiu ${u.nome}`); },
   bkSave: async () => { const data = JSON.stringify(S); try { if (!DL) throw { code: 'unavailable' }; await DL.save({ filename: `NEXORA_backup_${TODAY}.json`, data }); toast('Backup salvo.'); } catch (e) { if (e.code === 'declined') return; try { await navigator.clipboard.writeText(data); toast('Download indisponível aqui. Copiei o backup: cole num arquivo .json.'); } catch (_) { toast('Não consegui salvar o backup nesta visualização.'); } } },
@@ -1662,6 +1861,7 @@ const ON = {
   orcMes: t => { orcMes = t.value; render(); }, orcAno: t => { orcAno = t.value; render(); },
   orcCresc: t => { S.orcCresc = parseFloat(t.value) || 0; commit('Orçamento', `Crescimento das receitas orçadas: ${S.orcCresc}% ao mês`); },
   ratear: t => { ratear = t.checked; render(); },
+  aiMode: t => { lsSet(KEY_MODE, t.value); render(); },
   docUn: t => { docUn = t.value; }, docDest: t => { docDest = t.value; },
 };
 const SUBMIT = {
@@ -1683,6 +1883,7 @@ const SUBMIT = {
   metas: () => { S.metas = { fat: Math.abs(parseNum($('mFat').value)) || 0, margem: parseFloat($('mMargem').value) || 0, caixaMin: Math.abs(parseNum($('mCaixa').value)) || 0 }; commit('Metas', 'Metas atualizadas'); toast('Metas salvas.'); },
   empresa: () => { const e = S.empresa; Object.assign(e, { nome: $('eNome').value.trim(), fantasia: $('eFant').value.trim(), cnpj: $('eCnpj').value.trim(), ativ: $('eAtiv').value, cnae: $('eCnae').value.trim(), regime: $('eRegime').value, aliq: parseFloat($('eAliq').value) || 0, icms: parseFloat($('eIcms').value) || 0, estoque: Math.abs(parseNum($('eEst').value)) || 0 }); if (S.sample && !/exemplo/i.test(e.nome)) S.sample = false; commit('Cadastro', 'Dados da empresa atualizados'); toast('Cadastro salvo.'); },
   aiForm: () => { const q = $('aiQ').value.trim(); if (q) aiAsk(q); },
+  aiKey: () => { const k = $('apiKey').value.trim(); if (!k) { toast('Cole a chave da API, que começa com sk-ant-.'); return; } if (!/^sk-ant-/.test(k)) { toast('Essa chave não parece da Anthropic: ela começa com sk-ant-.'); return; } if (!lsSet(KEY_API, k)) { toast('Este navegador não permite salvar dados. Saia da janela anônima e tente de novo.'); return; } lsSet(KEY_MODE, 'api'); _client = null; log('NEXORA AI', 'Chave da API configurada neste navegador'); save(); render(); toast('Chave salva. O assistente agora usa o Claude.'); },
 };
 function onClick(e) {
   const b = e.target.closest('[data-act]'); if (!b) return;
